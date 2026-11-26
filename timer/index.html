@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board Game Turn Timer: free online turn timer for game night, no sign-up</title>
+<meta name="description" content="A free turn timer for board games and card games. Add your players, set the time per turn, and tap to pass the turn. Shows whose turn it is, counts rounds, beeps when time is up and tracks overtime. No sign-up.">
+<link rel="canonical" href="https://charleslu0529.github.io/game-tools/timer/">
+<link rel="stylesheet" href="../style.css">
+<style>
+.who{font-size:30px;font-weight:700;margin:0;overflow-wrap:anywhere}
+.clock{display:block;width:100%;margin:12px 0;padding:28px 8px;border-radius:12px;font-size:clamp(64px,22vw,140px);line-height:1;font-variant-numeric:tabular-nums}
+.clock.paused{background:transparent;color:var(--accent)}
+.clock.over{background:#c62828;border-color:#c62828;color:#fff}
+.upnext{margin:0}
+</style>
+</head>
+<body>
+<header>
+  <p><a href="../">Game Tools</a></p>
+  <h1>Board Game Turn Timer</h1>
+  <p>Keep turns moving at game night. Set a time per turn, then tap the clock to pass to the next player. Free, no sign-up, and it runs in your browser.</p>
+</header>
+<main>
+  <section class="card" id="setup">
+    <h2><label for="players">Players, in turn order</label></h2>
+    <p class="muted" id="players-help">One per line (or separated by commas). Duplicates are ignored.</p>
+    <textarea id="players" aria-describedby="players-help" placeholder="Ana&#10;Ben&#10;Cy&#10;Dee"></textarea>
+    <div class="row" style="margin-top:10px">
+      <label for="turn">Time per turn</label>
+      <input id="turn" value="1:00" size="6" aria-describedby="turn-help">
+      <span class="muted" id="turn-help">for example 45, 1:30 or 2m</span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="sound" checked> Beep when time is up</label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="start">Start timer</button>
+    </div>
+    <p class="muted" id="msg" aria-live="polite"></p>
+  </section>
+
+  <section class="card" id="game" hidden aria-labelledby="who">
+    <p class="muted" id="round"></p>
+    <h2 class="who" id="who" aria-live="polite"></h2>
+    <button class="clock" id="clock" aria-describedby="clock-help"></button>
+    <p class="muted" id="clock-help">Tap the clock to end the turn.</p>
+    <p class="upnext muted" id="upnext"></p>
+    <div class="row" style="margin-top:12px">
+      <button id="pause" class="ghost"></button>
+      <button id="back" class="ghost">Previous turn</button>
+      <button id="new" class="ghost">New game</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>More game-night tools</h2>
+    <p>Keep the points with the <a href="../score/">online score keeper</a>, pick <a href="../game-night/">random teams or who goes first</a>, or run a knockout with the <a href="../bracket/">tournament bracket maker</a>.</p>
+  </section>
+
+  <section class="card">
+    <h2>Streaming your game night?</h2>
+    <p>The same maker sells a sci-fi cockpit overlay pack for OBS with "starting soon" and "be right back" countdown scenes. <a href="https://lucharles.gumroad.com/l/ittyim" rel="noopener">See the HUD overlay</a>.</p>
+  </section>
+</main>
+<footer>
+  <p>Fan-made and free. Not affiliated with any game publisher. Questions or ideas: <a href="mailto:lucharles.store@gmail.com">lucharles.store@gmail.com</a></p>
+  <p>Visit counts by <a href="https://www.goatcounter.com" rel="noopener">GoatCounter</a>: no cookies and no personal data.</p>
+</footer>
+<script type="module">
+import { parsePlayers } from '../game-night/lib.js';
+import { parseTurn, newTimer, start, pause, next, remaining, running, formatTime } from './timer.js';
+
+const $ = id => document.getElementById(id);
+// shortcut: the game isn't saved, so a reload starts over; add localStorage like the score keeper if people ask.
+let t = null, beeped = false, tick = null, lock = null, audio = null;
+
+function beep() {
+  if (!$('sound').checked) return;
+  try {
+    audio ??= new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880; g.gain.value = 0.2;
+    o.connect(g).connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + 0.6);
+  } catch {}
+}
+
+async function keepAwake(on) { // phones dim mid-turn otherwise; not every browser has this
+  try {
+    if (on && !lock) lock = await navigator.wakeLock?.request('screen');
+    else if (!on && lock) { await lock.release(); lock = null; }
+  } catch {}
+}
+
+function draw() {
+  const ms = remaining(t, Date.now());
+  if (ms <= 0 && !beeped) { beeped = true; beep(); }
+  const clock = $('clock');
+  clock.textContent = formatTime(ms);
+  clock.className = 'clock' + (!running(t) ? ' paused' : ms <= 0 ? ' over' : '');
+  clock.setAttribute('aria-label', `${formatTime(ms)}${ms <= 0 ? ' over time' : ' left'}. End turn`);
+  $('who').textContent = `${t.players[t.current]}'s turn`;
+  $('round').textContent = `Round ${t.round}`;
+  $('upnext').textContent = t.players.length > 1 ? `Next: ${t.players[(t.current + 1) % t.players.length]}` : '';
+  $('pause').textContent = running(t) ? 'Pause' : 'Resume';
+}
+
+function turn(step) { t = next(t, Date.now(), step); beeped = false; draw(); }
+
+$('start').addEventListener('click', () => {
+  const p = parsePlayers($('players').value), secs = parseTurn($('turn').value);
+  if (p.length < 1) { $('msg').textContent = 'Add at least one player.'; return; }
+  if (!secs) { $('msg').textContent = 'Set a time per turn between 1 second and 60 minutes, like 45 or 1:30.'; return; }
+  $('msg').textContent = '';
+  try { audio ??= new AudioContext(); } catch {} // made inside the tap so phones allow the beep later
+  t = start(newTimer(p, secs), Date.now()); beeped = false;
+  $('setup').hidden = true; $('game').hidden = false;
+  tick = setInterval(draw, 200); keepAwake(true); draw();
+  $('clock').focus();
+});
+$('clock').addEventListener('click', () => turn(1));
+$('back').addEventListener('click', () => turn(-1));
+$('pause').addEventListener('click', () => {
+  t = running(t) ? pause(t, Date.now()) : start(t, Date.now());
+  keepAwake(running(t)); draw();
+});
+// the screen lock drops when the tab is hidden, so ask again on return
+document.addEventListener('visibilitychange', () => { lock = null; if (t && running(t) && !document.hidden) keepAwake(true); });
+
+let confirmNew = null;
+$('new').addEventListener('click', e => {
+  const b = e.currentTarget;
+  if (!confirmNew) { // two taps, so a stray tap doesn't end the game
+    b.textContent = 'Tap again to end';
+    confirmNew = setTimeout(() => { b.textContent = 'New game'; confirmNew = null; }, 3000);
+    return;
+  }
+  clearTimeout(confirmNew); confirmNew = null; b.textContent = 'New game';
+  clearInterval(tick); keepAwake(false);
+  $('players').value = t.players.join('\n');
+  t = null;
+  $('game').hidden = true; $('setup').hidden = false;
+});
+</script>
+<script data-goatcounter="https://lucharles-games.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
