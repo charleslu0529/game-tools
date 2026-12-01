@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Round Robin Generator with Standings: free, printable, no sign-up</title>
+<meta name="description" content="Make a round-robin schedule where everyone plays everyone, for 2 to 64 players or teams. Fair sit-outs for odd numbers, play once or twice, enter results and get a live standings table. Print it or copy it. Free, no sign-up.">
+<link rel="canonical" href="https://charleslu0529.github.io/game-tools/round-robin/">
+<link rel="stylesheet" href="../style.css">
+<style>
+.match{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.match:first-of-type{border-top:0}
+.match .vs{flex:1 1 200px;overflow-wrap:anywhere}
+.match select{padding:4px 8px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}
+th:nth-child(2),td:nth-child(2){text-align:left;overflow-wrap:anywhere}
+.rounds{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.rounds .round{margin:0;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+@media print{
+  body{background:#fff;color:#000}
+  header p,#setup,.no-print,footer{display:none}
+  .card{border:0;padding:0;margin:8px 0}
+  .round{break-inside:avoid}
+  select{border:0;appearance:none;background:none;color:#000}
+}
+</style>
+</head>
+<body>
+<header>
+  <p><a href="../">Game Tools</a></p>
+  <h1>Round Robin Generator</h1>
+  <p>Everyone plays everyone. Make the schedule, enter who won each match, and the standings update as you go. Free, no sign-up, and it's saved in your browser.</p>
+</header>
+<main>
+  <section class="card" id="setup">
+    <h2><label for="players">Players or teams</label></h2>
+    <p class="muted" id="players-help">One per line (or separated by commas), 2 to 64. Duplicates are ignored.</p>
+    <textarea id="players" aria-describedby="players-help" placeholder="Ana&#10;Ben&#10;Cy&#10;Dee&#10;Eli"></textarea>
+    <div class="row" style="margin-top:10px">
+      <label for="legs">Play each other</label>
+      <select id="legs"><option value="1">once</option><option value="2">twice (home and away)</option></select>
+      <label for="pts">Points</label>
+      <select id="pts"><option value="1">win 1, draw ½</option><option value="3">win 3, draw 1</option></select>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="shuffle"> Shuffle the order first</label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="make">Make schedule</button>
+    </div>
+    <p class="muted" id="msg" aria-live="polite"></p>
+  </section>
+
+  <section class="card" id="out" hidden>
+    <div class="row no-print" style="justify-content:space-between">
+      <p class="muted" id="summary" style="margin:0"></p>
+      <div class="row">
+        <button id="copy" class="ghost">Copy as text</button>
+        <button id="print" class="ghost">Print</button>
+        <button id="edit" class="ghost">Change players</button>
+      </div>
+    </div>
+    <p class="muted no-print" id="copy-msg" aria-live="polite"></p>
+    <h2 style="margin-top:12px">Standings</h2>
+    <table>
+      <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Played</th><th scope="col">W</th><th scope="col">D</th><th scope="col">L</th><th scope="col">Pts</th></tr></thead>
+      <tbody id="table"></tbody>
+    </table>
+    <h2 style="margin-top:18px">Schedule</h2>
+    <div class="rounds" id="rounds"></div>
+  </section>
+
+  <section class="card">
+    <h2>How a round robin works</h2>
+    <p>Every player meets every other player once, so nobody is knocked out early and everyone plays the same number of games.
+       With <em>n</em> players there are <em>n</em>&nbsp;−&nbsp;1 rounds (or <em>n</em> rounds if <em>n</em> is odd, when one player sits out each round, and each player sits out exactly once).
+       The schedule uses the circle method: one name stays put and the rest rotate one seat each round.</p>
+    <p>For a big group, play a round robin in small groups first, then send the top players to a knockout with the <a href="../bracket/">tournament bracket maker</a>.</p>
+  </section>
+
+  <section class="card">
+    <h2>More game-night tools</h2>
+    <p>Keep the points with the <a href="../score/">online score keeper</a>, keep turns moving with the <a href="../timer/">turn timer</a>, or pick <a href="../game-night/">random teams or who goes first</a>.</p>
+  </section>
+
+  <section class="card no-print">
+    <h2>Streaming your tournament?</h2>
+    <p>The same maker sells a leaderboard overlay for OBS that shows the standings on stream. <a href="https://lucharles.gumroad.com/l/gcqmu" rel="noopener">See the Scoreboard overlay</a>.</p>
+  </section>
+</main>
+<footer>
+  <p>Fan-made and free. Not affiliated with any game publisher. Questions or ideas: <a href="mailto:lucharles.store@gmail.com">lucharles.store@gmail.com</a></p>
+  <p>Visit counts by <a href="https://www.goatcounter.com" rel="noopener">GoatCounter</a>: no cookies and no personal data.</p>
+</footer>
+<script type="module">
+import { parsePlayers, shuffle } from '../game-night/lib.js';
+import { schedule, matchKey, standings, scheduleText, fmtPts } from './rr.js';
+
+const $ = id => document.getElementById(id);
+const KEY = 'gt-round-robin';
+let state = null; // { players, legs, win, draw, results }
+
+const el = (tag, text, attrs = {}) => { const e = document.createElement(tag); if (text != null) e.textContent = text; Object.assign(e, attrs); return e; };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+
+function render() {
+  const rounds = schedule(state.players, state.legs);
+  const games = rounds.flat().filter(p => p[1] !== null).length;
+  const done = Object.keys(state.results).length;
+  $('summary').textContent = `${state.players.length} players, ${rounds.length} rounds, ${games} games (${done} played)`;
+
+  $('table').replaceChildren(...standings(state.players, rounds, state.results, state.win, state.draw).map(r => {
+    const tr = el('tr');
+    for (const v of [r.rank, r.name, r.played, r.w, r.d, r.l, fmtPts(r.pts)]) tr.append(el('td', String(v)));
+    return tr;
+  }));
+
+  $('rounds').replaceChildren(...rounds.map((round, r) => {
+    const box = el('div', null, { className: 'round' });
+    box.append(el('h3', `Round ${r + 1}`));
+    for (const [i, [a, b]] of round.entries()) {
+      const row = el('div', null, { className: 'match' });
+      if (b === null) { row.append(el('span', `${a} sits out`, { className: 'vs muted' })); box.append(row); continue; }
+      const k = matchKey(r, i);
+      row.append(el('span', `${a} vs ${b}`, { className: 'vs' }));
+      const sel = el('select');
+      sel.setAttribute('aria-label', `Result: round ${r + 1}, ${a} vs ${b}`);
+      for (const [v, label] of [['', 'Not played'], ['a', `${a} won`], ['d', 'Draw'], ['b', `${b} won`]]) sel.append(el('option', label, { value: v }));
+      sel.value = state.results[k] || '';
+      sel.addEventListener('change', () => {
+        if (sel.value) state.results[k] = sel.value; else delete state.results[k];
+        save(); render();
+        document.querySelector(`[data-k="${k}"]`)?.focus();
+      });
+      sel.dataset.k = k;
+      row.append(sel);
+      box.append(row);
+    }
+    return box;
+  }));
+}
+
+function show(on) { $('setup').hidden = on; $('out').hidden = !on; }
+
+$('make').addEventListener('click', () => {
+  let players = parsePlayers($('players').value);
+  if (players.length < 2) { $('msg').textContent = 'Add at least two players or teams.'; return; }
+  if (state && Object.keys(state.results).length && !confirm('Making a new schedule clears the results you entered. Continue?')) return;
+  if ($('shuffle').checked) players = shuffle(players);
+  const win = Number($('pts').value);
+  state = { players, legs: Number($('legs').value), win, draw: win === 3 ? 1 : 0.5, results: {} };
+  $('msg').textContent = '';
+  save(); render(); show(true);
+});
+$('edit').addEventListener('click', () => { $('players').value = state.players.join('\n'); show(false); $('players').focus(); });
+$('print').addEventListener('click', () => print());
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(scheduleText(schedule(state.players, state.legs))); $('copy-msg').textContent = 'Schedule copied.'; }
+  catch { $('copy-msg').textContent = 'Copy was blocked by the browser. Select the schedule and copy it by hand.'; }
+});
+
+try {
+  const saved = JSON.parse(localStorage.getItem(KEY));
+  if (saved?.players?.length >= 2) {
+    state = { results: {}, legs: 1, win: 1, draw: 0.5, ...saved };
+    $('legs').value = String(state.legs); $('pts').value = String(state.win);
+    render(); show(true);
+  }
+} catch {}
+</script>
+<script data-goatcounter="https://lucharles-games.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
