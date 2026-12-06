@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Random Team Generator: fair or skill-balanced teams, free, no sign-up</title>
+<meta name="description" content="Split a list of names into random teams in one tap. Choose the number of teams or players per team, or add a skill number to each name for balanced teams. Re-roll, copy for your group chat. Free, no sign-up.">
+<link rel="canonical" href="https://charleslu0529.github.io/game-tools/teams/">
+<link rel="stylesheet" href="../style.css">
+<style>
+.team .total{font-weight:400;color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <p><a href="../">Game Tools</a></p>
+  <h1>Random Team Generator</h1>
+  <p>Paste your names and get fair random teams in one tap. Want even teams? Add a skill number to each name and turn on balancing. Free, no sign-up, and your list stays on this device.</p>
+</header>
+<main>
+  <section class="card">
+    <h2><label for="players">Names</label></h2>
+    <p class="muted" id="players-help">One per line (or separated by commas). For balanced teams, add a skill from 1 to 10 at the end, like <code>Ana 7</code>. Names without a number count as 5.</p>
+    <textarea id="players" aria-describedby="players-help" placeholder="Ana 7&#10;Ben 4&#10;Cy 9&#10;Dee 5&#10;Eli 6&#10;Fay 3"></textarea>
+    <p class="muted" id="count" aria-live="polite"></p>
+    <div class="row" style="margin-top:10px">
+      <select id="mode" aria-label="Split by"><option value="teams">Number of teams</option><option value="size">Players per team</option></select>
+      <input id="value" type="number" min="1" max="64" value="2" aria-label="How many">
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label><input type="checkbox" id="balance"> Balance teams by skill</label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="make">Make teams</button>
+      <button id="copy" class="ghost" hidden>Copy as text</button>
+    </div>
+    <p class="muted" id="msg" aria-live="polite"></p>
+  </section>
+
+  <section class="card" id="out" hidden aria-labelledby="out-h">
+    <h2 id="out-h">Teams</h2>
+    <p class="muted" id="summary"></p>
+    <div id="teams" class="grid"></div>
+  </section>
+
+  <section class="card">
+    <h2>How the teams are made</h2>
+    <p>Random mode shuffles everyone with your browser's secure random numbers, then deals them out so team sizes never differ by more than one.
+       Balanced mode places the strongest players first, each onto the smallest team with the lowest skill total, so the totals end up close.
+       Players with the same skill are shuffled, so you still get a new split each time you press the button.</p>
+  </section>
+
+  <section class="card">
+    <h2>More game-night tools</h2>
+    <p>Teams ready? Play everyone against everyone with the <a href="../round-robin/">round robin generator</a>, run a knockout with the
+       <a href="../bracket/">tournament bracket maker</a>, keep the points with the <a href="../score/">online score keeper</a>,
+       or pick <a href="../game-night/">who goes first</a>.</p>
+  </section>
+
+  <section class="card">
+    <h2>Streaming your game night?</h2>
+    <p>The same maker sells a leaderboard overlay for OBS that shows team or player scores on stream. <a href="https://lucharles.gumroad.com/l/gcqmu" rel="noopener">See the Scoreboard overlay</a>.</p>
+  </section>
+</main>
+<footer>
+  <p>Fan-made and free. Not affiliated with any game publisher. Questions or ideas: <a href="mailto:lucharles.store@gmail.com">lucharles.store@gmail.com</a></p>
+  <p>Visit counts by <a href="https://www.goatcounter.com" rel="noopener">GoatCounter</a>: no cookies and no personal data.</p>
+</footer>
+<script type="module">
+import { parseRated, teamCount, buildTeams, teamName, teamsText } from './teams.js';
+
+const $ = id => document.getElementById(id);
+const KEY = 'gt-teams-names';
+let teams = [], shownTotals = false;
+
+try { $('players').value = localStorage.getItem(KEY) ?? ''; } catch {}
+function updateCount() {
+  const p = parseRated($('players').value), rated = p.filter(x => x.rated).length;
+  $('count').textContent = !p.length ? 'Add at least two names to start.'
+    : `${p.length} name${p.length === 1 ? '' : 's'}${rated ? `, ${rated} with a skill number` : ''}`;
+}
+$('players').addEventListener('input', () => { try { localStorage.setItem(KEY, $('players').value); } catch {} updateCount(); });
+updateCount();
+
+$('make').addEventListener('click', () => {
+  const p = parseRated($('players').value);
+  if (p.length < 2) { $('msg').textContent = 'Add at least two names.'; return; }
+  const balance = $('balance').checked;
+  if (balance && !p.some(x => x.rated)) { $('msg').textContent = 'To balance, add a skill number after some names, like "Ana 7". Making random teams instead.'; }
+  else $('msg').textContent = '';
+  const count = teamCount(p.length, $('mode').value, $('value').value);
+  teams = buildTeams(p, count, balance);
+  shownTotals = balance && p.some(x => x.rated);
+  $('summary').textContent = `${p.length} players in ${teams.length} team${teams.length === 1 ? '' : 's'}${shownTotals ? ', balanced by skill' : ', at random'}. Press Make teams again to re-roll.`;
+  $('teams').replaceChildren(...teams.map((t, i) => {
+    const box = document.createElement('div'); box.className = 'team';
+    const h = document.createElement('h3'); h.textContent = teamName(i);
+    if (shownTotals) { const s = document.createElement('span'); s.className = 'total'; s.textContent = ` · total ${t.total}`; h.append(s); }
+    const ul = document.createElement('ul');
+    for (const m of t.members) { const li = document.createElement('li'); li.textContent = m.name; ul.append(li); }
+    box.append(h, ul); return box;
+  }));
+  $('out').hidden = false; $('copy').hidden = false;
+});
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(teamsText(teams, shownTotals)); $('msg').textContent = 'Teams copied.'; }
+  catch { $('msg').textContent = 'Copy was blocked by the browser. Select the teams and copy them by hand.'; }
+});
+</script>
+<script data-goatcounter="https://lucharles-games.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
